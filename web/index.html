@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CAPTUR — Direct automático no Instagram</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Login -->
+  <main id="auth-view" class="auth" hidden>
+    <form id="auth-form" class="card auth-card">
+      <h1>CAPTUR</h1>
+      <p class="muted">Comentou a palavra-chave, recebeu no Direct.</p>
+      <label>E-mail <input type="email" name="email" required autocomplete="email" /></label>
+      <label>Senha <input type="password" name="password" required minlength="6" autocomplete="current-password" /></label>
+      <button type="submit" class="primary">Entrar</button>
+      <button type="button" id="signup-btn" class="link">Criar conta</button>
+      <p id="auth-msg" class="msg"></p>
+    </form>
+  </main>
+
+  <!-- App -->
+  <div id="app-view" hidden>
+    <header class="topbar">
+      <strong>CAPTUR</strong>
+      <nav>
+        <button data-tab="campaigns" class="tab active">Campanhas</button>
+        <button data-tab="leads" class="tab">Leads</button>
+        <button data-tab="activity" class="tab">Atividade</button>
+        <button data-tab="accounts" class="tab">Instagram</button>
+      </nav>
+      <button id="logout-btn" class="link">Sair</button>
+    </header>
+
+    <div id="banner" class="banner" hidden></div>
+
+    <section id="tab-campaigns" class="tab-panel">
+      <div class="row-between">
+        <h2>Campanhas</h2>
+        <button id="new-campaign-btn" class="primary">+ Nova campanha</button>
+      </div>
+      <div id="stats" class="stats"></div>
+      <div id="campaign-list" class="list"></div>
+    </section>
+
+    <section id="tab-leads" class="tab-panel" hidden>
+      <div class="row-between">
+        <h2>Leads</h2>
+        <div class="row">
+          <select id="lead-filter-campaign"><option value="">Todas as campanhas</option></select>
+          <button id="export-leads-btn">Exportar CSV</button>
+        </div>
+      </div>
+      <table class="table">
+        <thead><tr><th>Pessoa</th><th>Campanha</th><th>Último comentário</th><th>Interações</th><th>Status</th><th>Data</th></tr></thead>
+        <tbody id="lead-rows"></tbody>
+      </table>
+    </section>
+
+    <section id="tab-activity" class="tab-panel" hidden>
+      <div class="row-between">
+        <h2>Atividade</h2>
+        <button id="refresh-activity-btn">Atualizar</button>
+      </div>
+      <h3>Comentários recebidos</h3>
+      <table class="table">
+        <thead><tr><th>Quando</th><th>Pessoa</th><th>Comentário</th><th>Campanha</th><th>DM</th><th>Resposta pública</th></tr></thead>
+        <tbody id="event-rows"></tbody>
+      </table>
+      <h3>Log técnico</h3>
+      <div id="log-rows" class="logs"></div>
+    </section>
+
+    <section id="tab-accounts" class="tab-panel" hidden>
+      <div class="row-between">
+        <h2>Contas do Instagram</h2>
+        <button id="connect-ig-btn" class="primary">Conectar Instagram</button>
+      </div>
+      <p class="muted">A conta precisa ser <b>profissional</b> (Empresa ou Criador). No app do Instagram, ative
+        <i>Configurações → Mensagens e respostas a stories → Ferramentas conectadas → Permitir acesso às mensagens</i>.</p>
+      <div id="account-list" class="list"></div>
+    </section>
+  </div>
+
+  <!-- Editor de campanha -->
+  <dialog id="campaign-dialog">
+    <form id="campaign-form" method="dialog" class="form">
+      <h2 id="campaign-dialog-title">Nova campanha</h2>
+      <input type="hidden" name="id" />
+      <label>Nome <input name="name" required placeholder="Ex.: Ebook grátis — Reels de dezembro" /></label>
+      <label>Conta do Instagram <select name="account_id" required></select></label>
+
+      <fieldset>
+        <legend>Gatilho</legend>
+        <label>Quando o comentário
+          <select name="match_mode">
+            <option value="contains">contém uma das palavras-chave</option>
+            <option value="exact">é exatamente a palavra-chave</option>
+            <option value="any">qualquer comentário</option>
+          </select>
+        </label>
+        <label class="kw">Palavras-chave <small>(separe por vírgula; acento e maiúscula não importam)</small>
+          <input name="keywords" placeholder="quero, eu quero, link" />
+        </label>
+        <div class="row-between">
+          <span>Em quais posts? <small id="media-summary" class="muted">Todos os posts e reels</small></span>
+          <button type="button" id="load-media-btn">Escolher posts</button>
+        </div>
+        <div id="media-grid" class="media-grid" hidden></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Mensagem no Direct</legend>
+        <label>Texto <small>(use {{username}} e {{link}})</small>
+          <textarea name="dm_message" rows="4" required>Oi @{{username}}! Que bom que você comentou 💜 Aqui está o link: {{link}}</textarea>
+        </label>
+        <label>Link <input name="link_url" type="url" placeholder="https://..." /></label>
+        <label class="check"><input type="checkbox" name="once_per_user" checked /> Enviar só uma vez por pessoa</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Resposta pública no comentário</legend>
+        <label>Uma resposta por linha <small>(o CAPTUR sorteia uma; deixe vazio para não responder)</small>
+          <textarea name="public_replies" rows="3">Te mandei no Direct! 📩
+Acabei de te enviar, confere a DM 😉
+Enviado! Olha seu Direct 💌</textarea>
+        </label>
+      </fieldset>
+
+      <div class="row">
+        <label class="check"><input type="checkbox" name="active" checked /> Ativa</label>
+        <label class="inline">Prioridade <input name="priority" type="number" value="0" style="width:5rem" /></label>
+      </div>
+
+      <div class="row-between">
+        <button type="button" id="delete-campaign-btn" class="danger" hidden>Excluir</button>
+        <div class="row">
+          <button value="cancel" formnovalidate>Cancelar</button>
+          <button type="submit" value="save" class="primary">Salvar</button>
+        </div>
+      </div>
+      <p id="campaign-msg" class="msg"></p>
+    </form>
+  </dialog>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

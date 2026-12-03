@@ -1,0 +1,12 @@
+project_id = "captur"
+
+# A Meta chama o webhook e o callback do OAuth sem JWT do Supabase.
+# A segurança vem da assinatura X-Hub-Signature-256 e do "state" do OAuth.
+[functions.instagram-webhook]
+verify_jwt = false
+
+[functions.instagram-oauth]
+verify_jwt = false
+
+[functions.refresh-tokens]
+verify_jwt = false
