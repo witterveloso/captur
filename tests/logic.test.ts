@@ -1,4 +1,4 @@
-// Rode com: node --experimental-strip-types --test captur/tests/*.test.ts
+// Rode com: node --experimental-strip-types --test tests/*.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";

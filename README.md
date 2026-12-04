@@ -135,5 +135,5 @@ A pasta `web/` é estática: publique no Netlify, no Cloudflare Pages ou no GitH
 ## Testes
 
 ```bash
-node --experimental-strip-types --test captur/tests/*.test.ts
+node --experimental-strip-types --test tests/*.test.ts
 ```
