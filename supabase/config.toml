@@ -10,3 +10,10 @@ verify_jwt = false
 
 [functions.refresh-tokens]
 verify_jwt = false
+
+# O Mercado Pago chama sem JWT; o status é conferido na API dele.
+[functions.payment-webhook]
+verify_jwt = false
+
+[functions.seller-settings]
+verify_jwt = false

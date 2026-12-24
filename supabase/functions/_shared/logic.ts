@@ -156,3 +156,91 @@ export async function verifyMetaSignature(rawBody: string, header: string | null
   const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(rawBody));
   return timingSafeEqual(toHex(mac), sig.toLowerCase());
 }
+
+// ===========================================================================
+// Vendas pela DM
+// ===========================================================================
+
+export type InboundMessage = {
+  accountIgId: string;
+  /** Instagram-scoped ID de quem mandou (é o mesmo recipient_id que a private reply devolve) */
+  senderId: string;
+  mid: string;
+  text: string;
+};
+
+/** Extrai mensagens de texto recebidas (ignora eco das nossas, leituras, reações). */
+export function extractMessages(payload: unknown): InboundMessage[] {
+  const out: InboundMessage[] = [];
+  const p = payload as { entry?: unknown[] } | null;
+  if (!p || !Array.isArray(p.entry)) return out;
+  for (const rawEntry of p.entry) {
+    const entry = rawEntry as { id?: unknown; messaging?: unknown[] };
+    const accountIgId = entry?.id != null ? String(entry.id) : "";
+    if (!accountIgId || !Array.isArray(entry.messaging)) continue;
+    for (const raw of entry.messaging) {
+      const m = raw as { sender?: { id?: unknown }; message?: Record<string, any> };
+      const msg = m?.message;
+      if (!msg || msg.is_echo || msg.is_deleted || typeof msg.text !== "string") continue;
+      const senderId = m.sender?.id != null ? String(m.sender.id) : "";
+      if (!senderId || senderId === accountIgId || !msg.mid) continue;
+      out.push({ accountIgId, senderId, mid: String(msg.mid), text: msg.text });
+    }
+  }
+  return out;
+}
+
+const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+
+/** Primeiro e-mail válido no texto, em minúsculas. */
+export function extractEmail(text: string): string | null {
+  const m = text.match(EMAIL_RE);
+  return m ? m[0].toLowerCase().replace(/\.+$/, "") : null;
+}
+
+/** 4990 → "R$ 49,90" */
+export function formatBRL(cents: number): string {
+  const v = (cents / 100).toFixed(2).split(".");
+  const int = v[0].replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return `R$ ${int},${v[1]}`;
+}
+
+export type Intent = "hot" | "warm" | "cold";
+
+const HOT_TERMS = [
+  "quero", "quero comprar", "comprar", "compro", "preco", "valor", "quanto", "quanto custa", "custa",
+  "pix", "link", "como faco", "como compro", "onde compro", "me manda", "manda", "vaga", "parcela",
+  "parcelado", "cartao", "boleto", "eu quero", "tenho interesse", "interesse", "interessada", "interessado",
+];
+const COLD_TERMS = ["kkk", "kkkk", "rs", "lindo", "linda", "top", "amei", "parabens", "sucesso"];
+
+/**
+ * Classificação de intenção sem IA (usada quando não há ANTHROPIC_API_KEY ou a IA falha).
+ * hot = sinal claro de compra; warm = comentou o gatilho; cold = só engajamento.
+ */
+export function heuristicIntent(text: string, matchedKeyword: boolean): { intent: Intent; reason: string } {
+  const t = normalizeText(text);
+  const hit = HOT_TERMS.find((w) => ` ${t} `.includes(` ${w} `));
+  if (hit) return { intent: "hot", reason: `pediu/perguntou: "${hit}"` };
+  if (matchedKeyword) return { intent: "warm", reason: "comentou a palavra-chave" };
+  if (COLD_TERMS.some((w) => ` ${t} `.includes(` ${w} `))) return { intent: "cold", reason: "só engajamento" };
+  return { intent: "cold", reason: "sem sinal de compra" };
+}
+
+/** Variáveis de venda: {{produto}} e {{preco}}, além de {{username}} e {{link}}. */
+export function renderSaleMessage(
+  template: string,
+  vars: { username?: string | null; link?: string | null; produto?: string | null; precoCents?: number | null },
+): string {
+  const withSale = template
+    .replace(/\{\{\s*produto\s*\}\}/gi, vars.produto ?? "")
+    .replace(/\{\{\s*preco\s*\}\}/gi, vars.precoCents != null ? formatBRL(vars.precoCents) : "");
+  return renderMessage(withSale, { username: vars.username, link: vars.link });
+}
+
+/** A pessoa pediu o código de novo? */
+export function asksForPixAgain(text: string): boolean {
+  const t = normalizeText(text);
+  return ["pix", "codigo", "de novo", "reenvia", "reenviar", "manda novamente", "nao recebi", "expirou", "copia e cola"]
+    .some((w) => ` ${t} `.includes(` ${w} `));
+}

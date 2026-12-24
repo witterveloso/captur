@@ -9,6 +9,12 @@ import {
   pickPublicReply,
   renderMessage,
   verifyMetaSignature,
+  extractMessages,
+  extractEmail,
+  formatBRL,
+  heuristicIntent,
+  renderSaleMessage,
+  asksForPixAgain,
   type CampaignLike,
 } from "../supabase/functions/_shared/logic.ts";
 
@@ -134,4 +140,59 @@ test("verifyMetaSignature confere HMAC-SHA256", async () => {
   assert.equal(await verifyMetaSignature(body, sig, "outro"), false);
   assert.equal(await verifyMetaSignature(body, null, "segredo"), false);
   assert.equal(await verifyMetaSignature(body, "sha1=abc", "segredo"), false);
+});
+
+// ---------------------------------------------------------------- vendas
+
+test("extractMessages pega texto recebido e ignora eco, leitura e a própria conta", () => {
+  const p = {
+    object: "instagram",
+    entry: [
+      {
+        id: "IG1",
+        messaging: [
+          { sender: { id: "U1" }, recipient: { id: "IG1" }, message: { mid: "m1", text: "maria@gmail.com" } },
+          { sender: { id: "IG1" }, recipient: { id: "U1" }, message: { mid: "m2", text: "eco", is_echo: true } },
+          { sender: { id: "U1" }, read: { mid: "m1" } },
+          { sender: { id: "U1" }, message: { mid: "m3", attachments: [{}] } },
+        ],
+      },
+    ],
+  };
+  assert.deepEqual(extractMessages(p), [{ accountIgId: "IG1", senderId: "U1", mid: "m1", text: "maria@gmail.com" }]);
+  assert.deepEqual(extractMessages(null), []);
+});
+
+test("extractEmail acha o e-mail no meio do texto", () => {
+  assert.equal(extractEmail("claro! é Maria.Silva@Gmail.com."), "maria.silva@gmail.com");
+  assert.equal(extractEmail("meu email: joao_1+ig@empresa.com.br obrigado"), "joao_1+ig@empresa.com.br");
+  assert.equal(extractEmail("não tenho email"), null);
+  assert.equal(extractEmail("@maria"), null);
+});
+
+test("formatBRL", () => {
+  assert.equal(formatBRL(4990), "R$ 49,90");
+  assert.equal(formatBRL(100), "R$ 1,00");
+  assert.equal(formatBRL(199700), "R$ 1.997,00");
+});
+
+test("heuristicIntent: quente, morno e frio", () => {
+  assert.equal(heuristicIntent("Quanto custa??", false).intent, "hot");
+  assert.equal(heuristicIntent("QUERO 🔥", true).intent, "hot");
+  assert.equal(heuristicIntent("ebook", true).intent, "warm");
+  assert.equal(heuristicIntent("kkkk amei", false).intent, "cold");
+  assert.equal(heuristicIntent("@amiga olha isso", false).intent, "cold");
+});
+
+test("renderSaleMessage preenche produto e preço", () => {
+  assert.equal(
+    renderSaleMessage("Oi @{{username}}! O {{produto}} sai por {{preco}}. Me manda seu e-mail 😉", { username: "ana", produto: "Curso X", precoCents: 9700 }),
+    "Oi @ana! O Curso X sai por R$ 97,00. Me manda seu e-mail 😉",
+  );
+});
+
+test("asksForPixAgain", () => {
+  assert.equal(asksForPixAgain("me manda o PIX de novo"), true);
+  assert.equal(asksForPixAgain("o código expirou"), true);
+  assert.equal(asksForPixAgain("obrigada!"), false);
 });

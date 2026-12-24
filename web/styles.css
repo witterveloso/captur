@@ -84,3 +84,6 @@ legend { padding: 0 .4rem; color: var(--muted); }
   .table tr { display: block; border-bottom: 1px solid var(--line); padding: .4rem 0; }
   .table td { display: block; border: 0; padding: .15rem .5rem; }
 }
+.pill.hot { color: #ff7a45; border-color: #ff7a45; font-weight: 600; }
+.pill.warm { color: var(--warn); border-color: var(--warn); }
+code { background: rgba(255,255,255,.06); padding: .05rem .3rem; border-radius: 4px; }

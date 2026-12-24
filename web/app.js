@@ -10,7 +10,8 @@ const esc = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const fmtDate = (d) => (d ? new Date(d).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "—");
 
-const state = { accounts: [], campaigns: [], selectedMedia: new Set() };
+const state = { accounts: [], campaigns: [], products: [], selectedMedia: new Set() };
+const brl = (cents) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 function banner(text, isError = false) {
   const b = $("#banner");
@@ -59,6 +60,9 @@ $$(".tab").forEach((t) =>
     $$(".tab-panel").forEach((p) => (p.hidden = p.id !== `tab-${t.dataset.tab}`));
     if (t.dataset.tab === "leads") loadLeads();
     if (t.dataset.tab === "activity") loadActivity();
+    if (t.dataset.tab === "sales") loadSales();
+    if (t.dataset.tab === "products") loadProducts();
+    if (t.dataset.tab === "payments") loadPayments();
   }),
 );
 
@@ -75,6 +79,7 @@ async function bootApp() {
   if (qs.has("ig")) history.replaceState(null, "", location.pathname);
 
   await loadAccounts();
+  await loadProducts();
   await loadCampaigns();
   if (state.accounts.length === 0) $('[data-tab="accounts"]').click();
 }
@@ -177,6 +182,7 @@ async function loadCampaigns() {
                 <span class="pill">${c.media_ids.length ? `${c.media_ids.length} post(s)` : "todos os posts"}</span>
                 <span class="pill">${s.total} leads · ${s.sent} DMs</span>
                 ${c.public_replies.length ? `<span class="pill">responde no comentário</span>` : ""}
+                ${c.product_id ? `<span class="pill ok">vende: ${esc(state.products.find((p) => p.id === c.product_id)?.name ?? "produto")}</span>` : ""}
               </div>
             </div>
             <div class="row">
@@ -228,6 +234,10 @@ function openCampaign(c) {
   $("#campaign-dialog-title").textContent = c ? "Editar campanha" : "Nova campanha";
   $("#delete-campaign-btn").hidden = !c;
   state.selectedMedia = new Set(c?.media_ids ?? []);
+  form.product_id.innerHTML = `<option value="">Enviar um link (sem venda)</option>` +
+    state.products.filter((p) => p.active || p.id === c?.product_id)
+      .map((p) => `<option value="${p.id}">Vender: ${esc(p.name)} (${brl(p.price_cents)})</option>`).join("");
+  form.product_id.value = c?.product_id ?? "";
   if (c) {
     F("id").value = c.id;
     F("name").value = c.name;
@@ -244,6 +254,7 @@ function openCampaign(c) {
     F("id").value = "";
   }
   syncMatchMode();
+  syncProduct(!c);
   updateMediaSummary();
   dlg.showModal();
 }
@@ -254,6 +265,17 @@ function syncMatchMode() {
   form.keywords.required = !any;
 }
 form.match_mode.addEventListener("change", syncMatchMode);
+
+const SALE_TEMPLATE = "Oi @{{username}}! 💛 Que bom que você quer o {{produto}}. Ele sai por {{preco}} no PIX e o acesso chega aqui na hora. Me manda seu e-mail que eu já gero o seu PIX 👇";
+function syncProduct(fillTemplate) {
+  const sale = !!form.product_id.value;
+  $("#sale-hint").hidden = !sale;
+  if (sale && fillTemplate && !form.dm_message.value.trim()) form.dm_message.value = SALE_TEMPLATE;
+}
+form.product_id.addEventListener("change", () => {
+  if (form.product_id.value && !form.dm_message.value.trim()) form.dm_message.value = SALE_TEMPLATE;
+  syncProduct(false);
+});
 
 $("#load-media-btn").addEventListener("click", async () => {
   const grid = $("#media-grid");
@@ -300,6 +322,7 @@ form.addEventListener("submit", async (e) => {
     once_per_user: form.once_per_user.checked,
     active: form.active.checked,
     priority: Number(form.priority.value) || 0,
+    product_id: form.product_id.value || null,
   };
   if (row.match_mode !== "any" && row.keywords.length === 0) {
     $("#campaign-msg").textContent = "Informe pelo menos uma palavra-chave.";
@@ -328,13 +351,16 @@ $("#delete-campaign-btn").addEventListener("click", async () => {
 });
 
 // ---------------------------------------------------------------- leads
-const LEAD_STATUS = { new: "novo", dm_sent: "DM enviada", dm_failed: "falha na DM", contacted: "em conversa", converted: "convertido", lost: "perdido" };
+const LEAD_STATUS = { new: "novo", dm_sent: "DM enviada", dm_failed: "falha na DM", awaiting_payment: "aguardando PIX", contacted: "em conversa", converted: "comprou", lost: "perdido" };
+const INTENT = { hot: ["🔥 quente", "hot"], warm: ["morno", "warm"], cold: ["frio", ""] };
 let leadCache = [];
 
 async function loadLeads() {
   let q = sb.from("leads").select("*").order("created_at", { ascending: false }).limit(500);
   const cid = $("#lead-filter-campaign").value;
   if (cid) q = q.eq("campaign_id", cid);
+  const intent = $("#lead-filter-intent")?.value;
+  if (intent) q = q.eq("intent", intent);
   const { data, error } = await q;
   if (error) return banner(error.message, true);
   leadCache = data;
@@ -344,9 +370,11 @@ async function loadLeads() {
         .map(
           (l) => `<tr>
           <td>${l.username ? `<a href="https://instagram.com/${esc(l.username)}" target="_blank" rel="noopener">@${esc(l.username)}</a>` : esc(l.ig_scoped_id)}</td>
+          <td>${l.intent ? `<span class="pill ${INTENT[l.intent]?.[1] ?? ""}" title="${esc(l.intent_reason)}">${INTENT[l.intent]?.[0] ?? esc(l.intent)}</span>` : "—"}</td>
           <td>${esc(cname(l.campaign_id))}</td>
           <td class="wrap">${esc(l.last_comment)}</td>
-          <td>${l.interactions}</td>
+          <td>${esc(l.email ?? "—")}</td>
+          <td>${l.revenue_cents ? brl(l.revenue_cents) : "—"}</td>
           <td><select data-lead="${l.id}">${Object.entries(LEAD_STATUS)
             .map(([k, v]) => `<option value="${k}" ${k === l.status ? "selected" : ""}>${v}</option>`)
             .join("")}</select></td>
@@ -354,9 +382,10 @@ async function loadLeads() {
         </tr>`,
         )
         .join("")
-    : `<tr><td colspan="6" class="muted">Nenhum lead ainda.</td></tr>`;
+    : `<tr><td colspan="8" class="muted">Nenhum lead ainda.</td></tr>`;
 }
 $("#lead-filter-campaign").addEventListener("change", loadLeads);
+$("#lead-filter-intent")?.addEventListener("change", loadLeads);
 $("#lead-rows").addEventListener("change", async (e) => {
   if (!e.target.dataset.lead) return;
   const { error } = await sb.from("leads").update({ status: e.target.value }).eq("id", e.target.dataset.lead);
@@ -365,8 +394,8 @@ $("#lead-rows").addEventListener("change", async (e) => {
 $("#export-leads-btn").addEventListener("click", () => {
   const cname = (id) => state.campaigns.find((c) => c.id === id)?.name ?? "";
   const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const rows = [["username", "campanha", "comentario", "interacoes", "status", "dm_enviada_em", "criado_em"]].concat(
-    leadCache.map((l) => [l.username, cname(l.campaign_id), l.last_comment, l.interactions, LEAD_STATUS[l.status] ?? l.status, l.dm_sent_at, l.created_at]),
+  const rows = [["username", "intencao", "motivo", "email", "receita", "campanha", "comentario", "interacoes", "status", "dm_enviada_em", "criado_em"]].concat(
+    leadCache.map((l) => [l.username, l.intent ?? "", l.intent_reason ?? "", l.email ?? "", (l.revenue_cents / 100).toFixed(2).replace(".", ","), cname(l.campaign_id), l.last_comment, l.interactions, LEAD_STATUS[l.status] ?? l.status, l.dm_sent_at, l.created_at]),
   );
   const blob = new Blob(["﻿" + rows.map((r) => r.map(cell).join(";")).join("\n")], { type: "text/csv;charset=utf-8" });
   const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: "captur-leads.csv" });
@@ -416,3 +445,181 @@ async function loadActivity() {
 $("#refresh-activity-btn").addEventListener("click", loadActivity);
 
 renderAuth();
+
+// ---------------------------------------------------------------- vendas
+const ORDER_STATUS = {
+  pending: ["aguardando PIX", ""],
+  approved: ["pago", "ok"],
+  expired: ["expirou", ""],
+  cancelled: ["cancelado", ""],
+  refunded: ["estornado", "err"],
+  error: ["erro", "err"],
+};
+
+async function loadSales() {
+  const { data, error } = await sb.from("orders").select("*").order("created_at", { ascending: false }).limit(300);
+  if (error) return banner(error.message, true);
+  const since = Date.now() - 30 * 864e5;
+  const last30 = data.filter((o) => new Date(o.created_at).getTime() >= since);
+  const paid = last30.filter((o) => o.status === "approved");
+  const revenue = paid.reduce((s, o) => s + o.amount_cents, 0);
+  const conv = last30.length ? Math.round((paid.length / last30.length) * 100) : 0;
+  $("#sales-stats").innerHTML = [
+    ["Faturado (30 dias)", brl(revenue)],
+    ["Vendas (30 dias)", paid.length],
+    ["PIX gerados (30 dias)", last30.length],
+    ["Conversão PIX → pago", `${conv}%`],
+  ].map(([k, v]) => `<div class="stat"><small>${k}</small><b>${v}</b></div>`).join("");
+
+  $("#order-rows").innerHTML = data.length
+    ? data.map((o) => {
+        const [label, cls] = ORDER_STATUS[o.status] ?? [o.status, ""];
+        const delivery = o.status !== "approved" ? "—"
+          : o.delivered_at ? "✅ entregue" : `<span class="pill err" title="${esc(o.delivery_error)}">falhou</span>`;
+        return `<tr>
+          <td>${fmtDate(o.created_at)}</td>
+          <td>${o.username ? `@${esc(o.username)}` : "—"}<br><small class="muted">${esc(o.email)}</small></td>
+          <td>${esc(o.product_name)}</td>
+          <td>${brl(o.amount_cents)}</td>
+          <td><span class="pill ${cls}">${label}</span></td>
+          <td>${delivery}${o.webhook_status ? `<br><small class="muted">aviso: ${o.webhook_status === "sent" ? "enviado" : "falhou"}</small>` : ""}</td>
+          <td>${o.status === "pending" ? `<button data-recheck="${o.id}">Conferir</button>` : ""}</td>
+        </tr>`;
+      }).join("")
+    : `<tr><td colspan="7" class="muted">Nenhuma venda ainda. Crie um produto e ligue a uma campanha.</td></tr>`;
+}
+$("#refresh-sales-btn").addEventListener("click", loadSales);
+$("#order-rows").addEventListener("click", async (e) => {
+  const id = e.target.dataset.recheck;
+  if (!id) return;
+  e.target.disabled = true;
+  try {
+    const r = await callFn("seller-settings", { action: "recheck_order", order_id: id });
+    banner(r.reason === "approved" || r.reason === "already_approved" ? "Pagamento confirmado e acesso enviado." : `Mercado Pago diz: ${r.reason}`);
+  } catch (err) {
+    banner(err.message, true);
+  }
+  loadSales();
+});
+
+// ---------------------------------------------------------------- produtos
+async function loadProducts() {
+  const { data, error } = await sb.from("products").select("*").order("created_at", { ascending: false });
+  if (error) return banner(error.message, true);
+  state.products = data;
+  $("#product-list").innerHTML = data.length
+    ? data.map((p) => `<div class="card item">
+        <div>
+          <b>${esc(p.name)}</b> <span class="muted">${brl(p.price_cents)}</span>
+          <div class="meta">
+            <span class="pill ${p.active ? "ok" : ""}">${p.active ? "ativo" : "inativo"}</span>
+            ${p.delivery_url ? `<span class="pill">entrega por link</span>` : ""}
+            ${p.delivery_webhook_url ? `<span class="pill">avisa outro sistema</span>` : ""}
+          </div>
+        </div>
+        <div class="row"><button data-edit-product="${p.id}">Editar</button></div>
+      </div>`).join("")
+    : `<p class="muted">Nenhum produto. Cadastre o que você vende (curso, e-book, mentoria…) com o preço e o link de acesso.</p>`;
+}
+
+const pdlg = $("#product-dialog");
+const pform = $("#product-form");
+const P = (n) => pform.elements.namedItem(n);
+
+function openProduct(p) {
+  pform.reset();
+  $("#product-msg").textContent = "";
+  $("#product-dialog-title").textContent = p ? "Editar produto" : "Novo produto";
+  $("#delete-product-btn").hidden = !p;
+  P("pid").value = p?.id ?? "";
+  if (p) {
+    P("pname").value = p.name;
+    P("price").value = (p.price_cents / 100).toFixed(2).replace(".", ",");
+    P("description").value = p.description ?? "";
+    P("delivery_message").value = p.delivery_message;
+    P("delivery_url").value = p.delivery_url ?? "";
+    P("delivery_webhook_url").value = p.delivery_webhook_url ?? "";
+    P("pactive").checked = p.active;
+  }
+  pdlg.showModal();
+}
+$("#new-product-btn").addEventListener("click", () => openProduct(null));
+$("#product-list").addEventListener("click", (e) => {
+  const id = e.target.dataset.editProduct;
+  if (id) openProduct(state.products.find((p) => p.id === id));
+});
+
+/** "1.997,00" | "97" | "49.90" → centavos */
+function parsePrice(v) {
+  let s = String(v).trim().replace(/[R$\s]/g, "");
+  if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+  const n = Number(s);
+  return Number.isFinite(n) ? Math.round(n * 100) : NaN;
+}
+
+pform.addEventListener("submit", async (e) => {
+  if (e.submitter?.value !== "save") return;
+  e.preventDefault();
+  const price = parsePrice(P("price").value);
+  if (!(price >= 100)) return ($("#product-msg").textContent = "Preço mínimo: R$ 1,00.");
+  const { data: { user } } = await sb.auth.getUser();
+  const row = {
+    owner_id: user.id,
+    name: P("pname").value.trim(),
+    price_cents: price,
+    description: P("description").value.trim() || null,
+    delivery_message: P("delivery_message").value.trim(),
+    delivery_url: P("delivery_url").value.trim() || null,
+    delivery_webhook_url: P("delivery_webhook_url").value.trim() || null,
+    active: P("pactive").checked,
+  };
+  if (!row.delivery_url && !row.delivery_webhook_url) {
+    return ($("#product-msg").textContent = "Informe o link de acesso ou o endereço de aviso: sem isso a pessoa paga e não recebe nada.");
+  }
+  const { error } = P("pid").value
+    ? await sb.from("products").update(row).eq("id", P("pid").value)
+    : await sb.from("products").insert(row);
+  if (error) return ($("#product-msg").textContent = error.message);
+  pdlg.close();
+  await loadProducts();
+  loadCampaigns();
+});
+$("#delete-product-btn").addEventListener("click", async () => {
+  if (!confirm("Excluir este produto? As campanhas ligadas a ele voltam a só enviar link.")) return;
+  const { error } = await sb.from("products").delete().eq("id", P("pid").value);
+  if (error) return ($("#product-msg").textContent = error.message);
+  pdlg.close();
+  await loadProducts();
+  loadCampaigns();
+});
+
+// ---------------------------------------------------------------- pagamentos
+async function loadPayments() {
+  const { data } = await sb.from("seller_settings").select("mp_nickname, mp_user_id, webhook_secret").maybeSingle();
+  $("#mp-status").innerHTML = data?.mp_user_id
+    ? `✅ Conectado ao Mercado Pago como <b>${esc(data.mp_nickname)}</b>.`
+    : "⚠️ Nenhuma conta do Mercado Pago conectada: sem ela não dá para gerar PIX.";
+  $("#webhook-secret").textContent = data?.webhook_secret ?? "(gerado quando você salvar o token)";
+}
+$("#mp-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("#mp-msg").textContent = "Validando…";
+  try {
+    const r = await callFn("seller-settings", { action: "save_mp_token", token: e.target.token.value });
+    e.target.reset();
+    $("#mp-msg").textContent = `Pronto! Conectado como ${r.nickname}.`;
+  } catch (err) {
+    $("#mp-msg").textContent = err.message;
+  }
+  loadPayments();
+});
+$("#mp-remove-btn").addEventListener("click", async () => {
+  if (!confirm("Remover o token do Mercado Pago? Novos PIX deixam de ser gerados.")) return;
+  await callFn("seller-settings", { action: "remove_mp_token" }).catch((err) => banner(err.message, true));
+  loadPayments();
+});
+$("#rotate-secret-btn").addEventListener("click", async () => {
+  if (!confirm("Gerar um novo segredo? O sistema que recebe os avisos precisa ser atualizado.")) return;
+  await callFn("seller-settings", { action: "rotate_webhook_secret" }).catch((err) => banner(err.message, true));
+  loadPayments();
+});

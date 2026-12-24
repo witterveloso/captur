@@ -6,12 +6,16 @@
 
 import {
   extractComments,
+  extractMessages,
   matchCampaign,
   pickPublicReply,
   renderMessage,
+  renderSaleMessage,
   verifyMetaSignature,
   type CommentEvent,
 } from "../_shared/logic.ts";
+import { classifyIntent } from "../_shared/intent.ts";
+import { handleInboundMessage, startSaleConversation, type Account, type Product } from "../_shared/sales.ts";
 import { replyToComment, sendPrivateReply } from "../_shared/instagram.ts";
 import { admin, corsHeaders, env, log } from "../_shared/supabase.ts";
 
@@ -27,10 +31,10 @@ type Campaign = {
   public_replies: string[];
   once_per_user: boolean;
   priority: number;
+  product_id: string | null;
   created_at: string;
 };
 
-type Account = { id: string; owner_id: string; ig_user_id: string; access_token: string; status: string };
 
 function errMsg(body: any): string {
   return body?.error?.message ?? JSON.stringify(body?.error ?? body).slice(0, 500);
@@ -144,14 +148,36 @@ async function processComment(c: CommentEvent): Promise<void> {
     return;
   }
 
+  // Produto (campanha de venda)
+  const { data: product } = campaign.product_id
+    ? await db.from("products").select("*").eq("id", campaign.product_id).eq("active", true).maybeSingle<Product>()
+    : { data: null };
+
+  // Intenção de compra (IA, com regra simples de reserva)
+  const intent = await classifyIntent({ text: c.text, product: product?.name, matchedKeyword: keyword != null || campaign.match_mode === "any" });
+  await db.from("leads").update({ intent: intent.intent, intent_reason: intent.reason }).eq("id", leadId);
+
   // 1) DM (private reply)
-  const text = renderMessage(campaign.dm_message, { username: c.fromUsername, link: campaign.link_url });
+  const text = product
+    ? renderSaleMessage(campaign.dm_message, { username: c.fromUsername, link: campaign.link_url, produto: product.name, precoCents: product.price_cents })
+    : renderMessage(campaign.dm_message, { username: c.fromUsername, link: campaign.link_url });
   const dm = await sendPrivateReply({ token: account.access_token, igUserId: account.ig_user_id, commentId: c.commentId, text });
 
   const patch: Record<string, unknown> = { campaign_id: campaign.id, matched_keyword: keyword };
   if (dm.ok) {
     patch.status = "dm_sent";
     await db.from("leads").update({ status: "dm_sent", dm_sent_at: new Date().toISOString() }).eq("id", leadId);
+    // Venda: a resposta privada devolve o ID da pessoa no Direct; a conversa entra no funil
+    if (product && dm.body.recipient_id) {
+      await startSaleConversation({
+        account,
+        igsid: String(dm.body.recipient_id),
+        username: c.fromUsername,
+        campaignId: campaign.id,
+        productId: product.id,
+        leadId,
+      });
+    }
   } else {
     patch.status = "dm_failed";
     patch.dm_error = errMsg(dm.body);
@@ -182,6 +208,14 @@ async function processComment(c: CommentEvent): Promise<void> {
 }
 
 async function processPayload(payload: unknown) {
+  for (const m of extractMessages(payload)) {
+    try {
+      await handleInboundMessage(m);
+    } catch (e) {
+      console.error("handleInboundMessage failed", e);
+      await log({ event: "message_processing_error", level: "error", details: { mid: m.mid, error: String(e) } });
+    }
+  }
   const comments = extractComments(payload);
   for (const c of comments) {
     try {

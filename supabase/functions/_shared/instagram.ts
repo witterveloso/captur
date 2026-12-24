@@ -114,3 +114,15 @@ export function replyToComment(opts: { token: string; commentId: string; text: s
     body: JSON.stringify({ message: opts.text }),
   });
 }
+
+/**
+ * Mensagem normal no Direct (precisa de conversa aberta: a pessoa ter mandado
+ * mensagem nas últimas 24h).
+ */
+export function sendMessage(opts: { token: string; igUserId: string; recipientId: string; text: string }) {
+  return call<{ recipient_id: string; message_id: string }>(`${GRAPH}/${opts.igUserId}/messages`, {
+    method: "POST",
+    headers: bearer(opts.token),
+    body: JSON.stringify({ recipient: { id: opts.recipientId }, message: { text: opts.text } }),
+  });
+}

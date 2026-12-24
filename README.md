@@ -125,6 +125,39 @@ A pasta `web/` é estática: publique no Netlify, no Cloudflare Pages ou no GitH
 3. Na aba **Campanhas**, clique em **+ Nova campanha**, preencha a palavra-chave, a mensagem e o link, escolha os posts (opcional) e defina a resposta pública.
 4. Comente a palavra-chave num post usando **outro perfil**. A DM chega, o comentário é respondido e tudo aparece em **Atividade** e **Leads**.
 
+## CAPTUR Vendas: o comentário vira venda
+
+Ligue um **produto** a uma campanha e a DM deixa de só mandar link:
+
+1. A pessoa comenta a palavra-chave e recebe na DM o produto, o preço e o pedido do e-mail.
+2. Ela responde com o e-mail e o CAPTUR gera na hora um **PIX copia-e-cola** (Mercado Pago, na conta do próprio vendedor), mandado em duas mensagens: as instruções e o código sozinho, fácil de copiar no celular.
+3. Quando o PIX cai, o CAPTUR **confere o pagamento direto na API do Mercado Pago** (não confia só no aviso), manda o acesso na DM e, se o produto tiver "endereço de aviso", faz um POST assinado para o seu sistema liberar o acesso (Andromeda Play ou qualquer outro).
+4. A **IA (Claude)** dá a cada lead uma intenção de compra (🔥 quente, morno ou frio) com o motivo, para você saber com quem conversar primeiro. Sem `ANTHROPIC_API_KEY`, uma regra simples faz essa classificação.
+
+Se a pessoa pedir "pix" de novo, o código é reenviado. Se o PIX expirar (60 min) ou ela mandar outro e-mail, um novo é gerado.
+
+**O que diferencia o CAPTUR** das ferramentas de "comentário → DM" (ManyChat, automação da Meta): elas param no link. Aqui a cobrança, a confirmação e a entrega acontecem dentro do Direct, sem checkout externo.
+
+### Colocar a parte de vendas no ar
+
+1. No SQL Editor do Supabase, rode `deploy/vendas.sql` (depois de `deploy/banco.sql`).
+2. Crie mais duas Edge Functions, `payment-webhook` e `seller-settings`, colando `deploy/payment-webhook.ts` e `deploy/seller-settings.ts`. Desligue o "Enforce JWT verification" nas duas.
+3. Recrie `instagram-webhook` com o novo `deploy/instagram-webhook.ts`.
+4. No app da Meta, assine também o campo **messages** do webhook. É por ele que chega a resposta com o e-mail.
+5. Opcional: no secret `ANTHROPIC_API_KEY`, coloque uma chave da API do Claude (criada em platform.claude.com) para a intenção de compra por IA. O modelo usado é o `claude-opus-5-6`, que exige retenção de dados de 30 dias na organização.
+6. No painel, aba **Pagamentos**: cole o Access Token de produção do Mercado Pago. Depois, aba **Produtos**: cadastre o produto. Por fim, edite a campanha e escolha "Vender: …".
+
+### Aviso de venda (para liberar acesso em outro sistema)
+
+`POST` para o endereço do produto, com o corpo:
+
+```json
+{ "event": "order.paid", "order_id": "…", "email": "…", "instagram_username": "…",
+  "product_id": "…", "product_name": "…", "amount_cents": 9700, "paid_at": "…" }
+```
+
+Cabeçalho `X-Captur-Signature: sha256=<HMAC-SHA256 do corpo com o segredo da aba Pagamentos>`. Confira a assinatura antes de liberar o acesso. Um mesmo pedido gera no máximo um aviso.
+
 ## Regras da Meta que valem saber
 
 - A DM por comentário (*private reply*) só pode ser enviada **uma vez por comentário** e em até **7 dias** depois dele.

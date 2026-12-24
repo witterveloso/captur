@@ -26,9 +26,12 @@
       <strong>CAPTUR</strong>
       <nav>
         <button data-tab="campaigns" class="tab active">Campanhas</button>
+        <button data-tab="sales" class="tab">Vendas</button>
+        <button data-tab="products" class="tab">Produtos</button>
         <button data-tab="leads" class="tab">Leads</button>
         <button data-tab="activity" class="tab">Atividade</button>
         <button data-tab="accounts" class="tab">Instagram</button>
+        <button data-tab="payments" class="tab">Pagamentos</button>
       </nav>
       <button id="logout-btn" class="link">Sair</button>
     </header>
@@ -44,16 +47,63 @@
       <div id="campaign-list" class="list"></div>
     </section>
 
+    <section id="tab-sales" class="tab-panel" hidden>
+      <div class="row-between">
+        <h2>Vendas pela DM</h2>
+        <button id="refresh-sales-btn">Atualizar</button>
+      </div>
+      <p class="muted">Comentou → recebe a DM → manda o e-mail → recebe o PIX copia-e-cola → pagou, recebe o acesso. Tudo sem sair do Instagram.</p>
+      <div id="sales-stats" class="stats"></div>
+      <table class="table">
+        <thead><tr><th>Quando</th><th>Pessoa</th><th>Produto</th><th>Valor</th><th>Status</th><th>Entrega</th><th></th></tr></thead>
+        <tbody id="order-rows"></tbody>
+      </table>
+    </section>
+
+    <section id="tab-products" class="tab-panel" hidden>
+      <div class="row-between">
+        <h2>Produtos</h2>
+        <button id="new-product-btn" class="primary">+ Novo produto</button>
+      </div>
+      <p class="muted">Ligue um produto a uma campanha para vender pela DM com PIX.</p>
+      <div id="product-list" class="list"></div>
+    </section>
+
+    <section id="tab-payments" class="tab-panel" hidden>
+      <h2>Pagamentos</h2>
+      <div class="card form">
+        <h3 style="margin-top:0">Mercado Pago (PIX)</h3>
+        <p id="mp-status" class="muted">Carregando…</p>
+        <p class="muted">O dinheiro cai direto na sua conta do Mercado Pago. Pegue o <b>Access Token de produção</b> em
+          <i>mercadopago.com.br/developers → Suas integrações → (crie uma) → Credenciais de produção</i>. Ele começa com <code>APP_USR-</code>.</p>
+        <form id="mp-form" class="row">
+          <input name="token" type="password" placeholder="APP_USR-..." style="flex:1;min-width:240px" required autocomplete="off" />
+          <button type="submit" class="primary">Salvar token</button>
+          <button type="button" id="mp-remove-btn" class="danger">Remover</button>
+        </form>
+        <p id="mp-msg" class="msg"></p>
+      </div>
+      <div class="card form" style="margin-top:1rem">
+        <h3 style="margin-top:0">Aviso de venda para outro sistema (opcional)</h3>
+        <p class="muted">Se o produto tiver um "endereço de aviso", o CAPTUR manda um POST a cada venda com
+          <code>email</code>, <code>product_id</code>, <code>order_id</code>… e o cabeçalho <code>X-Captur-Signature: sha256=…</code>
+          (HMAC-SHA256 do corpo com o segredo abaixo). Use para liberar acesso automático no Andromeda Play ou em qualquer sistema.</p>
+        <div class="row"><code id="webhook-secret" style="word-break:break-all">—</code>
+          <button type="button" id="rotate-secret-btn">Gerar novo segredo</button></div>
+      </div>
+    </section>
+
     <section id="tab-leads" class="tab-panel" hidden>
       <div class="row-between">
         <h2>Leads</h2>
         <div class="row">
           <select id="lead-filter-campaign"><option value="">Todas as campanhas</option></select>
+          <select id="lead-filter-intent"><option value="">Toda intenção</option><option value="hot">🔥 Quentes</option><option value="warm">Mornos</option><option value="cold">Frios</option></select>
           <button id="export-leads-btn">Exportar CSV</button>
         </div>
       </div>
       <table class="table">
-        <thead><tr><th>Pessoa</th><th>Campanha</th><th>Último comentário</th><th>Interações</th><th>Status</th><th>Data</th></tr></thead>
+        <thead><tr><th>Pessoa</th><th>Intenção</th><th>Campanha</th><th>Último comentário</th><th>E-mail</th><th>Receita</th><th>Status</th><th>Data</th></tr></thead>
         <tbody id="lead-rows"></tbody>
       </table>
     </section>
@@ -111,6 +161,15 @@
       </fieldset>
 
       <fieldset>
+        <legend>O que fazer na DM</legend>
+        <label>Objetivo
+          <select name="product_id"><option value="">Enviar um link (sem venda)</option></select>
+        </label>
+        <small id="sale-hint" class="muted" hidden>Modo venda: a DM pede o e-mail; quando a pessoa responde, o CAPTUR gera o PIX na hora e entrega o acesso quando o pagamento cai.
+          Use {{produto}} e {{preco}} no texto.</small>
+      </fieldset>
+
+      <fieldset>
         <legend>Mensagem no Direct</legend>
         <label>Texto <small>(use {{username}} e {{link}})</small>
           <textarea name="dm_message" rows="4" required>Oi @{{username}}! Que bom que você comentou 💜 Aqui está o link: {{link}}</textarea>
@@ -141,6 +200,36 @@ Enviado! Olha seu Direct 💌</textarea>
         </div>
       </div>
       <p id="campaign-msg" class="msg"></p>
+    </form>
+  </dialog>
+
+  <!-- Editor de produto -->
+  <dialog id="product-dialog">
+    <form id="product-form" method="dialog" class="form">
+      <h2 id="product-dialog-title">Novo produto</h2>
+      <input type="hidden" name="pid" />
+      <label>Nome <input name="pname" required placeholder="Ex.: Curso Reels que Vendem" /></label>
+      <label>Preço (R$) <input name="price" required inputmode="decimal" placeholder="97,00" /></label>
+      <label>Descrição <small>(opcional)</small> <textarea name="description" rows="2"></textarea></label>
+      <fieldset>
+        <legend>Entrega automática</legend>
+        <label>Mensagem na DM quando o PIX cair <small>(use {{produto}}, {{link}}, {{username}})</small>
+          <textarea name="delivery_message" rows="3">Pagamento confirmado! 🎉 Obrigado pela compra de {{produto}}. Seu acesso: {{link}}</textarea>
+        </label>
+        <label>Link de acesso <input name="delivery_url" type="url" placeholder="https://..." /></label>
+        <label>Endereço de aviso <small>(opcional — para liberar acesso em outro sistema)</small>
+          <input name="delivery_webhook_url" type="url" placeholder="https://seu-sistema/api/captur" />
+        </label>
+      </fieldset>
+      <label class="check"><input type="checkbox" name="pactive" checked /> Ativo</label>
+      <div class="row-between">
+        <button type="button" id="delete-product-btn" class="danger" hidden>Excluir</button>
+        <div class="row">
+          <button value="cancel" formnovalidate>Cancelar</button>
+          <button type="submit" value="save" class="primary">Salvar</button>
+        </div>
+      </div>
+      <p id="product-msg" class="msg"></p>
     </form>
   </dialog>
 
