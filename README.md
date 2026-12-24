@@ -125,38 +125,29 @@ A pasta `web/` é estática: publique no Netlify, no Cloudflare Pages ou no GitH
 3. Na aba **Campanhas**, clique em **+ Nova campanha**, preencha a palavra-chave, a mensagem e o link, escolha os posts (opcional) e defina a resposta pública.
 4. Comente a palavra-chave num post usando **outro perfil**. A DM chega, o comentário é respondido e tudo aparece em **Atividade** e **Leads**.
 
-## CAPTUR Vendas: o comentário vira venda
+## Conversas no Direct (estilo ManyChat)
 
-Ligue um **produto** a uma campanha e a DM deixa de só mandar link:
+O CAPTUR coloca o influencer em contato com o seguidor interessado num produto, sem perder ninguém nos comentários.
 
-1. A pessoa comenta a palavra-chave e recebe na DM o produto, o preço e o pedido do e-mail.
-2. Ela responde com o e-mail e o CAPTUR gera na hora um **PIX copia-e-cola** (Mercado Pago, na conta do próprio vendedor), mandado em duas mensagens: as instruções e o código sozinho, fácil de copiar no celular.
-3. Quando o PIX cai, o CAPTUR **confere o pagamento direto na API do Mercado Pago** (não confia só no aviso), manda o acesso na DM e, se o produto tiver "endereço de aviso", faz um POST assinado para o seu sistema liberar o acesso (sua plataforma de cursos ou área de membros).
-4. A **IA (Claude)** dá a cada lead uma intenção de compra (🔥 quente, morno ou frio) com o motivo, para você saber com quem conversar primeiro. Sem `ANTHROPIC_API_KEY`, uma regra simples faz essa classificação.
+1. **Comentou → DM de abertura.** A pessoa comenta a palavra-chave e recebe uma DM convidando a responder ("Me responde SIM que eu te mando o link 👇").
+2. **Respondeu → link + botões.** Com a conversa aberta, o CAPTUR manda o link e botões de resposta rápida: as **perguntas frequentes** que você cadastrar (cada botão traz a resposta) e sempre um **"Falar com @você"**. Opcionalmente, pede o e-mail.
+3. **Pergunta livre → IA ou você.** Se a pessoa escrever uma dúvida, a **IA (Claude)** responde usando *só* as informações que você cadastrou na campanha. Se não souber, ou se a pessoa pedir você, a conversa vai para a sua **caixa de entrada** e o robô para de responder.
+4. **Caixa de entrada (aba Conversas).** Todas as conversas, em tempo real, com o histórico (robô, seguidor e você). "Esperando você" mostra quem precisa de resposta. Você responde por ali, devolve ao robô ou encerra. Se responder pelo app do Instagram, o CAPTUR percebe e também sai da conversa.
 
-Se a pessoa pedir "pix" de novo, o código é reenviado. Se o PIX expirar (60 min) ou ela mandar outro e-mail, um novo é gerado.
+Outros gatilhos: a palavra-chave mandada direto no Direct, e resposta ou menção em **story**.
 
-**O que diferencia o CAPTUR** das ferramentas de "comentário → DM" (ManyChat, automação da Meta): elas param no link. Aqui a cobrança, a confirmação e a entrega acontecem dentro do Direct, sem checkout externo.
+Cada lead ganha um **nível de interesse** (🔥 quente, morno, frio) com o motivo, pela IA, para você priorizar quem quer o produto. Sem `ANTHROPIC_API_KEY`, uma regra simples classifica o interesse, a IA não responde dúvidas e as perguntas livres vão direto para você.
 
-### Colocar a parte de vendas no ar
+Se desmarcar "Mandar o link só depois que a pessoa responder", a primeira DM já leva o link (modo de uma etapa).
 
-1. No SQL Editor do Supabase, rode `deploy/vendas.sql` (depois de `deploy/banco.sql`).
-2. Crie mais duas Edge Functions, `payment-webhook` e `seller-settings`, colando `deploy/payment-webhook.ts` e `deploy/seller-settings.ts`. Desligue o "Enforce JWT verification" nas duas.
-3. Recrie `instagram-webhook` com o novo `deploy/instagram-webhook.ts`.
-4. No app da Meta, assine também o campo **messages** do webhook. É por ele que chega a resposta com o e-mail.
-5. Opcional: no secret `ANTHROPIC_API_KEY`, coloque uma chave da API do Claude (criada em platform.claude.com) para a intenção de compra por IA. O modelo usado é o `claude-opus-5-6`, que exige retenção de dados de 30 dias na organização.
-6. No painel, aba **Pagamentos**: cole o Access Token de produção do Mercado Pago. Depois, aba **Produtos**: cadastre o produto. Por fim, edite a campanha e escolha "Vender: …".
+### Colocar no ar
 
-### Aviso de venda (para liberar acesso em outro sistema)
+1. No SQL Editor do Supabase, rode `deploy/conversas.sql` (depois de `deploy/banco.sql`).
+2. Crie a Edge Function `inbox` colando `deploy/inbox.ts` e desligue o "Enforce JWT verification". Recrie a `instagram-webhook` com o novo `deploy/instagram-webhook.ts`.
+3. No app da Meta, assine também o campo **messages** do webhook (é por ele que chegam as respostas).
+4. Opcional, para a IA: no secret `ANTHROPIC_API_KEY`, coloque uma chave da API do Claude (criada em platform.claude.com). O modelo é o `claude-opus-5-6`, que exige que a organização guarde os dados por 30 dias.
 
-`POST` para o endereço do produto, com o corpo:
-
-```json
-{ "event": "order.paid", "order_id": "…", "email": "…", "instagram_username": "…",
-  "product_id": "…", "product_name": "…", "amount_cents": 9700, "paid_at": "…" }
-```
-
-Cabeçalho `X-Captur-Signature: sha256=<HMAC-SHA256 do corpo com o segredo da aba Pagamentos>`. Confira a assinatura antes de liberar o acesso. Um mesmo pedido gera no máximo um aviso.
+**Regra da Meta:** dá para responder no Direct até 24h depois da última mensagem da pessoa. Depois disso, o painel avisa e bloqueia o envio até ela escrever de novo.
 
 ## Regras da Meta que valem saber
 

@@ -116,13 +116,21 @@ export function replyToComment(opts: { token: string; commentId: string; text: s
 }
 
 /**
- * Mensagem normal no Direct (precisa de conversa aberta: a pessoa ter mandado
- * mensagem nas últimas 24h).
+ * Mensagem normal no Direct, com botões de resposta rápida opcionais.
+ * Só funciona dentro de 24h da última mensagem da pessoa.
  */
-export function sendMessage(opts: { token: string; igUserId: string; recipientId: string; text: string }) {
+export function sendMessage(opts: {
+  token: string;
+  igUserId: string;
+  recipientId: string;
+  text: string;
+  quickReplies?: { content_type: "text"; title: string; payload: string }[];
+}) {
+  const message: Record<string, unknown> = { text: opts.text };
+  if (opts.quickReplies?.length) message.quick_replies = opts.quickReplies;
   return call<{ recipient_id: string; message_id: string }>(`${GRAPH}/${opts.igUserId}/messages`, {
     method: "POST",
     headers: bearer(opts.token),
-    body: JSON.stringify({ recipient: { id: opts.recipientId }, message: { text: opts.text } }),
+    body: JSON.stringify({ recipient: { id: opts.recipientId }, message }),
   });
 }

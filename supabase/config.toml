@@ -11,9 +11,7 @@ verify_jwt = false
 [functions.refresh-tokens]
 verify_jwt = false
 
-# O Mercado Pago chama sem JWT; o status é conferido na API dele.
-[functions.payment-webhook]
-verify_jwt = false
 
-[functions.seller-settings]
+# A checagem do usuário é feita dentro da função (userFromRequest), como no instagram-oauth.
+[functions.inbox]
 verify_jwt = false

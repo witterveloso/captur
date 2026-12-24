@@ -11,10 +11,12 @@ import {
   verifyMetaSignature,
   extractMessages,
   extractEmail,
-  formatBRL,
   heuristicIntent,
-  renderSaleMessage,
-  asksForPixAgain,
+  parseFaq,
+  buildQuickReplies,
+  faqIndex,
+  insideMessagingWindow,
+  HUMAN_PAYLOAD,
   type CampaignLike,
 } from "../supabase/functions/_shared/logic.ts";
 
@@ -142,24 +144,34 @@ test("verifyMetaSignature confere HMAC-SHA256", async () => {
   assert.equal(await verifyMetaSignature(body, "sha1=abc", "segredo"), false);
 });
 
-// ---------------------------------------------------------------- vendas
+// ---------------------------------------------------------------- conversas
 
-test("extractMessages pega texto recebido e ignora eco, leitura e a própria conta", () => {
+test("extractMessages: texto, botão, eco do influencer e story", () => {
   const p = {
     object: "instagram",
     entry: [
       {
         id: "IG1",
         messaging: [
-          { sender: { id: "U1" }, recipient: { id: "IG1" }, message: { mid: "m1", text: "maria@gmail.com" } },
-          { sender: { id: "IG1" }, recipient: { id: "U1" }, message: { mid: "m2", text: "eco", is_echo: true } },
+          { sender: { id: "U1" }, recipient: { id: "IG1" }, message: { mid: "m1", text: "quero!" } },
+          { sender: { id: "U1" }, recipient: { id: "IG1" }, message: { mid: "m2", text: "Qual o preço?", quick_reply: { payload: "CAPTUR_FAQ_0" } } },
+          { sender: { id: "IG1" }, recipient: { id: "U1" }, message: { mid: "m3", text: "oi, sou eu", is_echo: true } },
+          { sender: { id: "U2" }, recipient: { id: "IG1" }, message: { mid: "m4", attachments: [{ type: "story_mention", payload: { url: "x" } }] } },
+          { sender: { id: "U3" }, recipient: { id: "IG1" }, message: { mid: "m5", text: "🔥", reply_to: { story: { id: "s1", url: "x" } } } },
           { sender: { id: "U1" }, read: { mid: "m1" } },
-          { sender: { id: "U1" }, message: { mid: "m3", attachments: [{}] } },
+          { sender: { id: "U1" }, message: { mid: "m6", attachments: [{ type: "audio" }] } },
         ],
       },
     ],
   };
-  assert.deepEqual(extractMessages(p), [{ accountIgId: "IG1", senderId: "U1", mid: "m1", text: "maria@gmail.com" }]);
+  const r = extractMessages(p);
+  assert.deepEqual(r.map((m) => [m.mid, m.followerId, m.isEcho, m.quickReply, m.story]), [
+    ["m1", "U1", false, null, null],
+    ["m2", "U1", false, "CAPTUR_FAQ_0", null],
+    ["m3", "U1", true, null, null],
+    ["m4", "U2", false, null, "mention"],
+    ["m5", "U3", false, null, "reply"],
+  ]);
   assert.deepEqual(extractMessages(null), []);
 });
 
@@ -170,29 +182,32 @@ test("extractEmail acha o e-mail no meio do texto", () => {
   assert.equal(extractEmail("@maria"), null);
 });
 
-test("formatBRL", () => {
-  assert.equal(formatBRL(4990), "R$ 49,90");
-  assert.equal(formatBRL(100), "R$ 1,00");
-  assert.equal(formatBRL(199700), "R$ 1.997,00");
-});
-
 test("heuristicIntent: quente, morno e frio", () => {
   assert.equal(heuristicIntent("Quanto custa??", false).intent, "hot");
-  assert.equal(heuristicIntent("QUERO 🔥", true).intent, "hot");
+  assert.equal(heuristicIntent("tem cupom?", false).intent, "hot");
   assert.equal(heuristicIntent("ebook", true).intent, "warm");
   assert.equal(heuristicIntent("kkkk amei", false).intent, "cold");
-  assert.equal(heuristicIntent("@amiga olha isso", false).intent, "cold");
 });
 
-test("renderSaleMessage preenche produto e preço", () => {
-  assert.equal(
-    renderSaleMessage("Oi @{{username}}! O {{produto}} sai por {{preco}}. Me manda seu e-mail 😉", { username: "ana", produto: "Curso X", precoCents: 9700 }),
-    "Oi @ana! O Curso X sai por R$ 97,00. Me manda seu e-mail 😉",
-  );
+test("parseFaq e botões de resposta rápida", () => {
+  const faq = parseFaq("Qual o preço? | R$ 97 no site\nlinha sem barra\nTem cupom?|Use CAPTUR10 | vale até domingo\n | sem pergunta");
+  assert.deepEqual(faq, [
+    { q: "Qual o preço?", a: "R$ 97 no site" },
+    { q: "Tem cupom?", a: "Use CAPTUR10 | vale até domingo" },
+  ]);
+  const qr = buildQuickReplies([...faq, { q: "Uma pergunta muito comprida demais", a: "x" }], "ana");
+  assert.equal(qr.length, 4);
+  assert.equal(qr[2].title, "Uma pergunta muito…");
+  assert.ok(qr.every((b) => b.title.length <= 20));
+  assert.deepEqual(qr[3], { content_type: "text", title: "Falar com @ana", payload: HUMAN_PAYLOAD });
+  assert.equal(faqIndex(qr[1].payload), 1);
+  assert.equal(faqIndex(HUMAN_PAYLOAD), null);
+  assert.equal(parseFaq(Array.from({ length: 20 }, (_, i) => `p${i}|r`).join("\n")).length, 12);
 });
 
-test("asksForPixAgain", () => {
-  assert.equal(asksForPixAgain("me manda o PIX de novo"), true);
-  assert.equal(asksForPixAgain("o código expirou"), true);
-  assert.equal(asksForPixAgain("obrigada!"), false);
+test("janela de 24h", () => {
+  const now = Date.parse("2026-12-24T12:00:00Z");
+  assert.equal(insideMessagingWindow("2026-12-24T00:00:00Z", now), true);
+  assert.equal(insideMessagingWindow("2026-12-23T11:00:00Z", now), false);
+  assert.equal(insideMessagingWindow(null, now), false);
 });

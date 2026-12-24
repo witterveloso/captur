@@ -10,31 +10,13 @@ import {
   matchCampaign,
   pickPublicReply,
   renderMessage,
-  renderSaleMessage,
   verifyMetaSignature,
   type CommentEvent,
 } from "../_shared/logic.ts";
 import { classifyIntent } from "../_shared/intent.ts";
-import { handleInboundMessage, startSaleConversation, type Account, type Product } from "../_shared/sales.ts";
+import { handleInboundMessage, startFromComment, type Account, type Campaign } from "../_shared/conversation.ts";
 import { replyToComment, sendPrivateReply } from "../_shared/instagram.ts";
 import { admin, corsHeaders, env, log } from "../_shared/supabase.ts";
-
-type Campaign = {
-  id: string;
-  name: string;
-  active: boolean;
-  match_mode: "contains" | "exact" | "any";
-  keywords: string[];
-  media_ids: string[];
-  dm_message: string;
-  link_url: string | null;
-  public_replies: string[];
-  once_per_user: boolean;
-  priority: number;
-  product_id: string | null;
-  created_at: string;
-};
-
 
 function errMsg(body: any): string {
   return body?.error?.message ?? JSON.stringify(body?.error ?? body).slice(0, 500);
@@ -45,7 +27,7 @@ async function processComment(c: CommentEvent): Promise<void> {
 
   const { data: account } = await db
     .from("ig_accounts")
-    .select("id, owner_id, ig_user_id, access_token, status")
+    .select("id, owner_id, ig_user_id, access_token, status, username")
     .eq("ig_user_id", c.accountIgId)
     .maybeSingle<Account>();
 
@@ -148,34 +130,28 @@ async function processComment(c: CommentEvent): Promise<void> {
     return;
   }
 
-  // Produto (campanha de venda)
-  const { data: product } = campaign.product_id
-    ? await db.from("products").select("*").eq("id", campaign.product_id).eq("active", true).maybeSingle<Product>()
-    : { data: null };
-
-  // Intenção de compra (IA, com regra simples de reserva)
-  const intent = await classifyIntent({ text: c.text, product: product?.name, matchedKeyword: keyword != null || campaign.match_mode === "any" });
+  // Interesse no produto (IA, com regra simples de reserva)
+  const intent = await classifyIntent({ text: c.text, product: campaign.ai_context ?? campaign.name, matchedKeyword: keyword != null || campaign.match_mode === "any" });
   await db.from("leads").update({ intent: intent.intent, intent_reason: intent.reason }).eq("id", leadId);
 
-  // 1) DM (private reply)
-  const text = product
-    ? renderSaleMessage(campaign.dm_message, { username: c.fromUsername, link: campaign.link_url, produto: product.name, precoCents: product.price_cents })
-    : renderMessage(campaign.dm_message, { username: c.fromUsername, link: campaign.link_url });
+  // 1) DM de abertura (private reply). Se a campanha tem a 2ª etapa, o link vai depois que a pessoa responder.
+  const text = renderMessage(campaign.dm_message, { username: c.fromUsername, link: campaign.reply_message ? null : campaign.link_url });
   const dm = await sendPrivateReply({ token: account.access_token, igUserId: account.ig_user_id, commentId: c.commentId, text });
 
   const patch: Record<string, unknown> = { campaign_id: campaign.id, matched_keyword: keyword };
   if (dm.ok) {
     patch.status = "dm_sent";
     await db.from("leads").update({ status: "dm_sent", dm_sent_at: new Date().toISOString() }).eq("id", leadId);
-    // Venda: a resposta privada devolve o ID da pessoa no Direct; a conversa entra no funil
-    if (product && dm.body.recipient_id) {
-      await startSaleConversation({
+    // A resposta privada devolve o ID da pessoa no Direct: a conversa entra no fluxo e na caixa de entrada.
+    if (dm.body.recipient_id) {
+      await startFromComment({
         account,
         igsid: String(dm.body.recipient_id),
         username: c.fromUsername,
-        campaignId: campaign.id,
-        productId: product.id,
+        campaign,
         leadId,
+        openerText: text,
+        openerMid: dm.body.message_id ?? null,
       });
     }
   } else {

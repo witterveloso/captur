@@ -158,18 +158,24 @@ export async function verifyMetaSignature(rawBody: string, header: string | null
 }
 
 // ===========================================================================
-// Vendas pela DM
+// Conversas no Direct (estilo ManyChat)
 // ===========================================================================
 
 export type InboundMessage = {
   accountIgId: string;
-  /** Instagram-scoped ID de quem mandou (é o mesmo recipient_id que a private reply devolve) */
-  senderId: string;
+  /** IGSID do seguidor (é o mesmo recipient_id que a private reply devolve) */
+  followerId: string;
   mid: string;
   text: string;
+  /** true = mensagem enviada pela conta (pelo app do Instagram ou por nós) */
+  isEcho: boolean;
+  /** payload do botão de resposta rápida tocado */
+  quickReply: string | null;
+  /** respondeu a um story / marcou o perfil num story */
+  story: "reply" | "mention" | null;
 };
 
-/** Extrai mensagens de texto recebidas (ignora eco das nossas, leituras, reações). */
+/** Extrai mensagens do Direct (texto, botões, respostas e menções em story). Ignora leituras e reações. */
 export function extractMessages(payload: unknown): InboundMessage[] {
   const out: InboundMessage[] = [];
   const p = payload as { entry?: unknown[] } | null;
@@ -179,12 +185,31 @@ export function extractMessages(payload: unknown): InboundMessage[] {
     const accountIgId = entry?.id != null ? String(entry.id) : "";
     if (!accountIgId || !Array.isArray(entry.messaging)) continue;
     for (const raw of entry.messaging) {
-      const m = raw as { sender?: { id?: unknown }; message?: Record<string, any> };
+      const m = raw as { sender?: { id?: unknown }; recipient?: { id?: unknown }; message?: Record<string, any> };
       const msg = m?.message;
-      if (!msg || msg.is_echo || msg.is_deleted || typeof msg.text !== "string") continue;
-      const senderId = m.sender?.id != null ? String(m.sender.id) : "";
-      if (!senderId || senderId === accountIgId || !msg.mid) continue;
-      out.push({ accountIgId, senderId, mid: String(msg.mid), text: msg.text });
+      if (!msg || msg.is_deleted || !msg.mid) continue;
+      const sender = m.sender?.id != null ? String(m.sender.id) : "";
+      const recipient = m.recipient?.id != null ? String(m.recipient.id) : "";
+      const isEcho = !!msg.is_echo || sender === accountIgId;
+      const followerId = isEcho ? recipient : sender;
+      if (!followerId || followerId === accountIgId) continue;
+      const attachments: any[] = Array.isArray(msg.attachments) ? msg.attachments : [];
+      const story = attachments.some((a) => a?.type === "story_mention")
+        ? "mention"
+        : msg.reply_to?.story
+          ? "reply"
+          : null;
+      const text = typeof msg.text === "string" ? msg.text : "";
+      if (!text && !story) continue; // só figurinha, áudio etc.
+      out.push({
+        accountIgId,
+        followerId,
+        mid: String(msg.mid),
+        text,
+        isEcho,
+        quickReply: typeof msg.quick_reply?.payload === "string" ? msg.quick_reply.payload : null,
+        story: isEcho ? null : story,
+      });
     }
   }
   return out;
@@ -198,25 +223,18 @@ export function extractEmail(text: string): string | null {
   return m ? m[0].toLowerCase().replace(/\.+$/, "") : null;
 }
 
-/** 4990 → "R$ 49,90" */
-export function formatBRL(cents: number): string {
-  const v = (cents / 100).toFixed(2).split(".");
-  const int = v[0].replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  return `R$ ${int},${v[1]}`;
-}
-
 export type Intent = "hot" | "warm" | "cold";
 
 const HOT_TERMS = [
-  "quero", "quero comprar", "comprar", "compro", "preco", "valor", "quanto", "quanto custa", "custa",
-  "pix", "link", "como faco", "como compro", "onde compro", "me manda", "manda", "vaga", "parcela",
-  "parcelado", "cartao", "boleto", "eu quero", "tenho interesse", "interesse", "interessada", "interessado",
+  "quero", "preco", "valor", "quanto", "quanto custa", "custa", "link", "como faco", "como compro", "onde compro",
+  "onde encontro", "me manda", "manda", "comprar", "compro", "eu quero", "tenho interesse", "interesse",
+  "interessada", "interessado", "cupom", "desconto",
 ];
 const COLD_TERMS = ["kkk", "kkkk", "rs", "lindo", "linda", "top", "amei", "parabens", "sucesso"];
 
 /**
- * Classificação de intenção sem IA (usada quando não há ANTHROPIC_API_KEY ou a IA falha).
- * hot = sinal claro de compra; warm = comentou o gatilho; cold = só engajamento.
+ * Interesse no produto sem IA (usada sem ANTHROPIC_API_KEY ou se a IA falhar).
+ * hot = quer o produto ou pergunta preço/link; warm = comentou o gatilho; cold = só engajamento.
  */
 export function heuristicIntent(text: string, matchedKeyword: boolean): { intent: Intent; reason: string } {
   const t = normalizeText(text);
@@ -224,23 +242,39 @@ export function heuristicIntent(text: string, matchedKeyword: boolean): { intent
   if (hit) return { intent: "hot", reason: `pediu/perguntou: "${hit}"` };
   if (matchedKeyword) return { intent: "warm", reason: "comentou a palavra-chave" };
   if (COLD_TERMS.some((w) => ` ${t} `.includes(` ${w} `))) return { intent: "cold", reason: "só engajamento" };
-  return { intent: "cold", reason: "sem sinal de compra" };
+  return { intent: "cold", reason: "sem sinal de interesse" };
 }
 
-/** Variáveis de venda: {{produto}} e {{preco}}, além de {{username}} e {{link}}. */
-export function renderSaleMessage(
-  template: string,
-  vars: { username?: string | null; link?: string | null; produto?: string | null; precoCents?: number | null },
-): string {
-  const withSale = template
-    .replace(/\{\{\s*produto\s*\}\}/gi, vars.produto ?? "")
-    .replace(/\{\{\s*preco\s*\}\}/gi, vars.precoCents != null ? formatBRL(vars.precoCents) : "");
-  return renderMessage(withSale, { username: vars.username, link: vars.link });
+export type FaqItem = { q: string; a: string };
+
+/** Textarea "Pergunta | Resposta" (uma por linha) → lista. Máx. 12 (limite de botões da Meta, com o de falar com a pessoa). */
+export function parseFaq(text: string): FaqItem[] {
+  return text
+    .split("\n")
+    .map((l) => l.split("|"))
+    .filter((p) => p.length >= 2)
+    .map(([q, ...a]) => ({ q: q.trim(), a: a.join("|").trim() }))
+    .filter((f) => f.q && f.a)
+    .slice(0, 12);
 }
 
-/** A pessoa pediu o código de novo? */
-export function asksForPixAgain(text: string): boolean {
-  const t = normalizeText(text);
-  return ["pix", "codigo", "de novo", "reenvia", "reenviar", "manda novamente", "nao recebi", "expirou", "copia e cola"]
-    .some((w) => ` ${t} `.includes(` ${w} `));
+export const HUMAN_PAYLOAD = "CAPTUR_HUMAN";
+
+/** Botões de resposta rápida: perguntas frequentes + "Falar com @fulano". Títulos têm limite de 20 caracteres. */
+export function buildQuickReplies(faq: FaqItem[], username: string | null) {
+  const cut = (s: string) => (s.length > 20 ? s.slice(0, 19).trimEnd() + "…" : s);
+  const buttons = faq.map((f, i) => ({ content_type: "text" as const, title: cut(f.q), payload: `CAPTUR_FAQ_${i}` }));
+  buttons.push({ content_type: "text", title: cut(username ? `Falar com @${username}` : "Falar com a gente"), payload: HUMAN_PAYLOAD });
+  return buttons;
+}
+
+/** "CAPTUR_FAQ_3" → 3 */
+export function faqIndex(payload: string | null): number | null {
+  const m = payload?.match(/^CAPTUR_FAQ_(\d+)$/);
+  return m ? Number(m[1]) : null;
+}
+
+/** Janela de 24h da Meta para responder no Direct. */
+export function insideMessagingWindow(lastUserMessageAt: string | null, now = Date.now()): boolean {
+  return !!lastUserMessageAt && now - new Date(lastUserMessageAt).getTime() < 24 * 3600_000;
 }
