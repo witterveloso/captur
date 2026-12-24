@@ -8,7 +8,7 @@ create table public.seller_settings (
   mp_access_token text,
   mp_user_id text,
   mp_nickname text,
-  -- assina (HMAC-SHA256) os avisos de venda mandados para o sistema de entrega (ex.: Andromeda Play)
+  -- assina (HMAC-SHA256) os avisos de venda mandados para o sistema de entrega
   webhook_secret text not null default replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''),
   updated_at timestamptz not null default now()
 );

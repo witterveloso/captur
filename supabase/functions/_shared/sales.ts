@@ -275,7 +275,7 @@ export async function confirmOrder(orderId: string, paymentId: string | null) {
     else patch.delivery_error = sent.body?.error?.message ?? "Falha ao enviar a DM de entrega";
   }
 
-  // 2) Aviso para o sistema de entrega (ex.: Andromeda Play libera o curso para o e-mail)
+  // 2) Aviso para o sistema de entrega (a plataforma do vendedor libera o acesso para o e-mail)
   if (product?.delivery_webhook_url) {
     const body = JSON.stringify({
       event: "order.paid",

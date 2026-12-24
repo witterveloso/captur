@@ -131,7 +131,7 @@ Ligue um **produto** a uma campanha e a DM deixa de só mandar link:
 
 1. A pessoa comenta a palavra-chave e recebe na DM o produto, o preço e o pedido do e-mail.
 2. Ela responde com o e-mail e o CAPTUR gera na hora um **PIX copia-e-cola** (Mercado Pago, na conta do próprio vendedor), mandado em duas mensagens: as instruções e o código sozinho, fácil de copiar no celular.
-3. Quando o PIX cai, o CAPTUR **confere o pagamento direto na API do Mercado Pago** (não confia só no aviso), manda o acesso na DM e, se o produto tiver "endereço de aviso", faz um POST assinado para o seu sistema liberar o acesso (Andromeda Play ou qualquer outro).
+3. Quando o PIX cai, o CAPTUR **confere o pagamento direto na API do Mercado Pago** (não confia só no aviso), manda o acesso na DM e, se o produto tiver "endereço de aviso", faz um POST assinado para o seu sistema liberar o acesso (sua plataforma de cursos ou área de membros).
 4. A **IA (Claude)** dá a cada lead uma intenção de compra (🔥 quente, morno ou frio) com o motivo, para você saber com quem conversar primeiro. Sem `ANTHROPIC_API_KEY`, uma regra simples faz essa classificação.
 
 Se a pessoa pedir "pix" de novo, o código é reenviado. Se o PIX expirar (60 min) ou ela mandar outro e-mail, um novo é gerado.
